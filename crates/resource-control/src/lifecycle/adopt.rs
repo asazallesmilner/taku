@@ -3,7 +3,9 @@ mod paths;
 use super::LifecycleResult;
 use crate::canonical::Selection;
 use crate::observe::{RemoteDiscovery, RemoteEntry, discover_remote, reads, remote_query};
-use crate::transport::{OperationInput, RemoteResult, execute_retry_safe};
+use crate::transport::{
+    INTERNAL_GUARD_POINTER, OperationInput, RemoteResult, execute_retry_safe, remove_pointer,
+};
 use anyhow::{Result, bail};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -20,24 +22,43 @@ pub fn add_remote(
     let _lock = crate::project::lock_project(&crate::git_root(root)?)?;
     let discovery = discover_remote(root, selection, provider)?;
     discovery.persist_baselines()?;
-    let items = remote_query(&discovery, selection, true)?;
+    let mut items = remote_query(&discovery, selection, true)?;
     for id in &selection.ids {
         if !items.iter().any(|r| &r.id == id) {
             bail!("selected remote Resource {id} was not found or is already managed");
         }
     }
-    let items = reads::collect(discovery.project.max_requests, items, |item, gate| {
+    let inputs = individual_reads(&discovery, &mut items);
+    reads::collect(discovery.project.max_requests, inputs, |item, gate| {
         hydrate(&discovery, item, gate)
     })?;
     paths::store_resources(&discovery, &items, selection)?;
     Ok(items.into_iter().map(added).collect())
 }
 
+fn individual_reads<'a>(
+    discovery: &RemoteDiscovery,
+    items: &'a mut [RemoteEntry],
+) -> Vec<&'a mut RemoteEntry> {
+    // remote_query sorts the selected, untracked IDs by collection.
+    let mut inputs = Vec::new();
+    for group in items.chunk_by_mut(|a, b| {
+        a.target == b.target && a.namespace == b.namespace && a.resource_type == b.resource_type
+    }) {
+        let first = &group[0];
+        let rt = &discovery.resolved[&first.target].resource_types[&first.resource_type];
+        if group.len() == 1 || !rt.operations.list.as_ref().is_some_and(|op| op.hydrates) {
+            inputs.extend(group);
+        }
+    }
+    inputs
+}
+
 fn hydrate(
     discovery: &RemoteDiscovery,
-    mut item: RemoteEntry,
+    item: &mut RemoteEntry,
     gate: &reads::ReadGate,
-) -> Result<RemoteEntry> {
+) -> Result<()> {
     let root = &discovery.root;
     let project = &discovery.project;
     let target = &project.environments[&item.environment].targets[&item.target];
@@ -69,8 +90,9 @@ fn hydrate(
             &session.auth,
         )?;
         item.value = hydrated_resource(response, &item.id)?;
+        remove_pointer(&mut item.value, INTERNAL_GUARD_POINTER)?;
     }
-    Ok(item)
+    Ok(())
 }
 
 fn added(item: RemoteEntry) -> LifecycleResult {
