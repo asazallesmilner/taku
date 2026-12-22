@@ -829,6 +829,8 @@ impl ReadySuite {
         }
         let path = project.join(".taku/project.yaml");
         let mut config: Value = serde_yaml::from_str(&fs::read_to_string(&path)?)?;
+        // Live fixtures specify JSON file paths and JSON Pointer assertions.
+        config["resource_format"] = json!("json");
         config["environments"]["live"]["targets"] = self
             .targets
             .iter()

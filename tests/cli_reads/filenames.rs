@@ -39,7 +39,7 @@ fn configure_type(
 
 fn assert_id(project: &TempDir, path: &str, expected: &str) {
     let bytes = fs::read(project.path().join(path)).unwrap();
-    let document: Value = serde_json::from_slice(&bytes).unwrap();
+    let document: Value = toon_format::decode_strict(std::str::from_utf8(&bytes).unwrap()).unwrap();
     assert_eq!(document["_taku"]["id"], expected);
 }
 
@@ -58,15 +58,15 @@ fn sanitized_names_reserve_other_resources_preferred_filenames_before_using_a_di
             "logs-prod",
         ],
     );
-    assert_id(&project, "es/ilm_policies/logs-prod.json", "logs-prod");
+    assert_id(&project, "es/ilm_policies/logs-prod.toon", "logs-prod");
     assert_id(
         &project,
-        "es/ilm_policies/logs-prod-9030e9c3.json",
+        "es/ilm_policies/logs-prod-9030e9c3.toon",
         "logs-prod-9030e9c3",
     );
     assert_id(
         &project,
-        "es/ilm_policies/logs-prod-9030e9c310f72c85.json",
+        "es/ilm_policies/logs-prod-9030e9c310f72c85.toon",
         "logs.prod",
     );
     let listed = run(&project, &["list", "es", "ilm_policies"]);
@@ -83,12 +83,12 @@ fn matching_display_names_and_short_ids_use_the_full_id_to_break_ties() {
     );
     assert_id(
         &project,
-        "es/ingest_pipelines/pipeline-common01.json",
+        "es/ingest_pipelines/pipeline-common01.toon",
         "a-common01",
     );
     assert_id(
         &project,
-        "es/ingest_pipelines/pipeline-common01-88338e83.json",
+        "es/ingest_pipelines/pipeline-common01-88338e83.toon",
         "b-common01",
     );
 }
@@ -99,13 +99,13 @@ fn adding_a_colliding_id_later_preserves_the_existing_file() {
     let project = project_at(&api.url);
     configure_display(&project, "ilm_policies", json!({"strategy": "id"}));
     run(&project, &["add", "es", "ilm_policies", "logs.prod"]);
-    let original = project.path().join("es/ilm_policies/logs-prod.json");
+    let original = project.path().join("es/ilm_policies/logs-prod.toon");
     let bytes = fs::read(&original).unwrap();
     run(&project, &["add", "es", "ilm_policies", "logs-prod"]);
     assert_eq!(fs::read(original).unwrap(), bytes);
     assert_id(
         &project,
-        "es/ilm_policies/logs-prod-123a5261.json",
+        "es/ilm_policies/logs-prod-123a5261.toon",
         "logs-prod",
     );
 }
@@ -115,14 +115,14 @@ fn invalid_fallback_destination_prevents_all_writes() {
     let api = Api::start(policies);
     let project = project_at(&api.url);
     let dir = project.path().join("es/ilm_policies");
-    let invalid = dir.join("logs-prod-9030e9c3.json");
+    let invalid = dir.join("logs-prod-9030e9c3.toon");
     fs::create_dir_all(&invalid).unwrap();
     let args = ["add", "es", "ilm_policies", "logs.prod", "logs-prod"];
     let rejected = output(&project, &args);
     assert!(!rejected.status.success());
     assert!(String::from_utf8_lossy(&rejected.stderr).contains("wrong file type"));
     assert!(invalid.is_dir());
-    assert!(!dir.join("logs-prod.json").exists());
+    assert!(!dir.join("logs-prod.toon").exists());
 }
 
 #[test]
@@ -136,7 +136,7 @@ fn occupied_staging_file_is_preserved() {
     let rejected = output(&project, &["add", "es", "ilm_policies", "logs.prod"]);
     assert!(!rejected.status.success());
     assert_eq!(fs::read_to_string(staging).unwrap(), "not ours");
-    assert!(!dir.join("logs-prod.json").exists());
+    assert!(!dir.join("logs-prod.toon").exists());
 }
 
 #[cfg(unix)]
@@ -146,7 +146,7 @@ fn a_dangling_symlink_is_never_a_free_destination() {
     let project = project_at(&api.url);
     let dir = project.path().join("es/ilm_policies");
     fs::create_dir_all(&dir).unwrap();
-    let link = dir.join("logs-prod.json");
+    let link = dir.join("logs-prod.toon");
     let outside = project.path().join("outside");
     std::os::unix::fs::symlink(&outside, &link).unwrap();
     let rejected = output(&project, &["add", "es", "ilm_policies", "logs.prod"]);
@@ -170,9 +170,9 @@ fn duplicate_unique_names_are_rejected_before_writes_even_after_a_manual_rename(
     let rejected = output(&project, &both);
     assert!(!rejected.status.success());
     assert!(String::from_utf8_lossy(&rejected.stderr).contains("Display Name collision"));
-    assert!(!dir.join("pipeline.json").exists());
+    assert!(!dir.join("pipeline.toon").exists());
     run(&project, &both[..4]);
-    fs::rename(dir.join("pipeline.json"), dir.join("custom.json")).unwrap();
+    fs::rename(dir.join("pipeline.toon"), dir.join("custom.toon")).unwrap();
     let next = output(&project, &["add", "es", "ingest_pipelines", "b-common01"]);
     assert!(!next.status.success());
     assert!(String::from_utf8_lossy(&next.stderr).contains("Display Name collision"));

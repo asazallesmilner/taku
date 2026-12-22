@@ -38,7 +38,13 @@ pub(super) fn store_resources(
         if rt.display_name.unique && !names.insert((directory.clone(), display.clone())) {
             bail!("Display Name collision for {display}");
         }
-        destinations.push(Destination::new(item, rt, &directory, &display)?);
+        destinations.push(Destination::new(
+            item,
+            rt,
+            &directory,
+            &display,
+            &discovery.project.resource_format,
+        )?);
     }
     check_existing_names(discovery, selection, &names)?;
     reserve_paths(&discovery.root, &mut destinations)?;
@@ -98,13 +104,17 @@ impl<'a> Destination<'a> {
         rt: &'a ResourceType,
         directory: &Path,
         display: &str,
+        format: &crate::ResourceFormat,
     ) -> Result<Self> {
         let mut filename = safe_filename(display);
         if filename.is_empty() {
             filename = format!("resource-{}", &hash(item.id.as_bytes())[..8]);
         }
         if rt.filesystem.is_none() {
-            filename.push_str(".json");
+            filename.push_str(match format {
+                crate::ResourceFormat::Json => ".json",
+                crate::ResourceFormat::Toon => ".toon",
+            });
         }
         let path = resource_path(directory, &item.value, rt, &filename)?;
         Ok(Self { item, rt, path })
@@ -120,7 +130,10 @@ impl<'a> Destination<'a> {
         let extension = if self.rt.filesystem.is_some() {
             ""
         } else {
-            ".json"
+            match self.path.extension().and_then(|e| e.to_str()) {
+                Some("toon") => ".toon",
+                _ => ".json",
+            }
         };
         for length in [8, 16, 32, 64] {
             let filename = format!("{stem}-{}{extension}", &digest[..length]);

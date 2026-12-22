@@ -18,7 +18,12 @@ fn configure(project: &TempDir, resource_type: &str, edit: impl FnOnce(&mut serd
 }
 
 fn load(project: &TempDir, path: &str) -> Value {
-    serde_yaml::from_slice(&fs::read(project.path().join(path)).unwrap()).unwrap()
+    let text = fs::read_to_string(project.path().join(path)).unwrap();
+    if path.ends_with(".toon") {
+        toon_format::decode_strict(&text).unwrap()
+    } else {
+        serde_yaml::from_str(&text).unwrap()
+    }
 }
 
 fn observations(project: &TempDir) -> Value {
@@ -100,7 +105,7 @@ fn bulk_add_and_fetch_apply_tracking_sanitization_and_guards_only_to_selected_re
     });
     run(&project, ADD);
     assert_eq!(api.paths(), ["/", LIST]);
-    let desired = load(&project, "es/ingest_pipelines/a-a.json");
+    let desired = load(&project, "es/ingest_pipelines/a-a.toon");
     assert_eq!(desired, json!({"_taku":{"id":"a"}, "processors":[]}));
     assert_eq!(
         run(&project, &["list", "es"])["result"]
@@ -142,7 +147,7 @@ fn single_id_add_and_fetch_keep_the_exact_read() {
         rt["guard_pointer"] = "/description".into();
     });
     run(&project, &ADD[..4]);
-    let desired = load(&project, "es/ingest_pipelines/a-a.json");
+    let desired = load(&project, "es/ingest_pipelines/a-a.toon");
     assert!(desired.pointer("/_taku/guard").is_none());
     run(&project, &["fetch", "es", "ingest_pipelines", "a"]);
     assert_eq!(
@@ -171,7 +176,7 @@ fn add_reuses_only_collections_with_multiple_selected_ids() {
         resource_control::add_remote(project.path(), &selection, &Default::default()).unwrap();
     assert_eq!(added.len(), 3);
     assert_eq!(api.paths(), ["/", "/_ilm/policy", LIST, "/_ilm/policy/a"]);
-    let policy = load(&project, "es/ilm_policies/a.json");
+    let policy = load(&project, "es/ilm_policies/a.toon");
     assert_eq!(policy["policy"]["phases"], json!({}));
 }
 

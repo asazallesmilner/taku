@@ -4,6 +4,11 @@ Notable user-facing changes are recorded here. Taku has no published release yet
 
 ## [Unreleased]
 
+### Added
+
+- New projects store single-file Resources in TOON. Preview conversion of existing projects with `taku migrate --to toon`, then add `--apply` to convert offline.
+- JSON-family API inputs accept triple-quoted strings alongside JSON5 comments, with physical record boundaries enforced for NDJSON.
+
 ### Fixed
 
 - Keep existing destination filenames during Promotion and reject unrelated files, pending deletions and incompatible identity rules.

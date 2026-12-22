@@ -7,8 +7,10 @@ pub fn parse_resource(path: &Path) -> Result<Value> {
     let text = fs::read_to_string(path)
         .with_context(|| format!("failed to read Resource {}", path.display()))?;
     match path.extension().and_then(|e| e.to_str()) {
+        Some("toon") => crate::toon::decode(&text)
+            .with_context(|| format!("invalid TOON Resource {}", path.display())),
         Some("yaml" | "yml") => serde_yaml::from_str(&text).context("invalid YAML Resource"),
-        _ => json5::from_str(&normalize_triple_quotes(&text))
+        _ => crate::extended_json::decode(&text)
             .with_context(|| format!("invalid JSON Resource {}", path.display())),
     }
 }
@@ -21,7 +23,9 @@ fn write_resource_with_embedded_yaml(
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let text = if matches!(
+    let text = if path.extension().is_some_and(|ext| ext == "toon") {
+        crate::toon::encode(value).with_context(|| format!("cannot encode {}", path.display()))?
+    } else if matches!(
         path.extension().and_then(|extension| extension.to_str()),
         Some("yaml" | "yml")
     ) {
@@ -129,69 +133,9 @@ pub(crate) fn remove_canonical_resource(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn normalize_triple_quotes(input: &str) -> std::borrow::Cow<'_, str> {
-    if !input.contains("\"\"\"") {
-        return input.into();
-    }
-    let mut output = String::with_capacity(input.len());
-    let mut rest = input;
-    while let Some(start) = triple_quote_start(rest) {
-        let after = &rest[start + 3..];
-        let Some(end) = after.find("\"\"\"") else {
-            break;
-        };
-        // Older writers emitted one or two final YAML quotes adjacent to the
-        // delimiter. Only the last three quotes in that run close the string.
-        let trailing = after[end + 3..]
-            .bytes()
-            .take(2)
-            .take_while(|&b| b == b'"')
-            .count();
-        output.push_str(&rest[..start]);
-        output.push_str(&serde_json::to_string(&after[..end + trailing]).unwrap());
-        rest = &after[end + trailing + 3..];
-    }
-    output.push_str(rest);
-    output.into()
-}
-
-// Triple quotes inside ordinary JSON5 strings and comments are literal text.
-fn triple_quote_start(input: &str) -> Option<usize> {
-    let mut chars = input.chars();
-    while let Some(ch) = chars.next() {
-        let rest = chars.as_str();
-        match ch {
-            '"' if rest.starts_with("\"\"") => return Some(input.len() - rest.len() - 1),
-            '"' | '\'' => skip_string(&mut chars, ch),
-            '/' if rest.starts_with('/') => {
-                chars.find(|&c| json5::char::is_json5_line_terminator(c))?;
-            }
-            '/' if rest.starts_with('*') => {
-                chars = rest[1..].split_once("*/")?.1.chars();
-            }
-            _ => {}
-        }
-    }
-    None
-}
-
-fn skip_string(chars: &mut std::str::Chars<'_>, quote: char) {
-    while let Some(ch) = chars.next() {
-        match ch {
-            '\\' => {
-                chars.next();
-            }
-            c if c == quote => break,
-            _ => {}
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        normalize_triple_quotes, parse_resource, render_json5, write_resource_with_embedded_yaml,
-    };
+    use super::{parse_resource, render_json5, write_resource_with_embedded_yaml};
     use serde_json::{Value, json};
 
     #[test]
@@ -257,7 +201,7 @@ mod tests {
             text.contains("\"yaml\": \"\"\"# retained comment\nname: User Diagnostic ID Fetcher")
         );
         assert!(!text.contains("\\nname: User Diagnostic ID Fetcher"));
-        let parsed: Value = json5::from_str(&normalize_triple_quotes(&text)).unwrap();
+        let parsed: Value = crate::extended_json::decode(&text).unwrap();
         assert_eq!(parsed, value);
     }
 
@@ -268,7 +212,7 @@ mod tests {
         let text = render_json5(&value, "", 0, &["/yaml".to_owned()]);
 
         assert!(!text.contains("\"yaml\": \"\"\""));
-        let parsed: Value = json5::from_str(&normalize_triple_quotes(&text)).unwrap();
+        let parsed: Value = crate::extended_json::decode(&text).unwrap();
         assert_eq!(parsed, value);
     }
 
@@ -304,7 +248,7 @@ name: "test"""",
             next: """another
 line"""
         }"##;
-        let parsed: Value = json5::from_str(&normalize_triple_quotes(input)).unwrap();
+        let parsed: Value = crate::extended_json::decode(input).unwrap();
         assert_eq!(
             parsed,
             json!({
