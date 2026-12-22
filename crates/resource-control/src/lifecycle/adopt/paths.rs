@@ -11,6 +11,11 @@ use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+// Leave space within the 255-byte NAME_MAX for a 65-byte collision suffix and
+// the longest sidecar (25 bytes for the projected ".{pid}.taku.previous" backup).
+const MAX_STEM_LEN: usize = 160;
+const SHORT_DIGEST_LEN: usize = 8;
+
 pub(super) fn store_resources(
     discovery: &RemoteDiscovery,
     items: &[RemoteEntry],
@@ -108,7 +113,12 @@ impl<'a> Destination<'a> {
     ) -> Result<Self> {
         let mut filename = safe_filename(display);
         if filename.is_empty() {
-            filename = format!("resource-{}", &hash(item.id.as_bytes())[..8]);
+            filename = format!("resource-{}", &hash(item.id.as_bytes())[..SHORT_DIGEST_LEN]);
+        } else if filename.len() > MAX_STEM_LEN {
+            // safe_filename returns only ASCII, so the byte limit is a char boundary.
+            let prefix = filename[..MAX_STEM_LEN - 1 - SHORT_DIGEST_LEN].trim_end_matches('-');
+            let digest = hash(item.id.as_bytes());
+            filename = format!("{prefix}-{}", &digest[..SHORT_DIGEST_LEN]);
         }
         if rt.filesystem.is_none() {
             filename.push_str(match format {
@@ -127,6 +137,11 @@ impl<'a> Destination<'a> {
             .file_stem()
             .and_then(|stem| stem.to_str())
             .context("invalid Resource filename")?;
+        let mut stem_end = stem.len().min(MAX_STEM_LEN);
+        while !stem.is_char_boundary(stem_end) {
+            stem_end -= 1;
+        }
+        let stem = &stem[..stem_end];
         let extension = if self.rt.filesystem.is_some() {
             ""
         } else {
@@ -135,7 +150,7 @@ impl<'a> Destination<'a> {
                 _ => ".json",
             }
         };
-        for length in [8, 16, 32, 64] {
+        for length in [SHORT_DIGEST_LEN, 16, 32, 64] {
             let filename = format!("{stem}-{}{extension}", &digest[..length]);
             let candidate = self.path.with_file_name(filename);
             if reserve(root, &candidate, reserved)? {

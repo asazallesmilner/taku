@@ -15,6 +15,7 @@ Notable user-facing changes are recorded here. Taku has no published release yet
 - Distinguish Kibana saved objects by type and ID. After updating the Kibana catalog, use `type:id` selectors and fetch again before reconciling.
 - Bound parallel Add and Fetch reads by `max_requests`, honor serial Operations and preserve deterministic output.
 - Disambiguate colliding Resource filenames during Add while preserving existing files and unique Display Name checks.
+- Shorten overlong Resource filenames during Add so long names, such as Kibana Data View titles, fit filesystem limits.
 - Reuse Target discovery and resolved credentials across resources in Add and Fetch.
 - Round-trip embedded workflow YAML ending in quotes, including files produced by earlier versions.
 - Identify the Resource file or NDJSON response line when an integer falls outside Taku's supported JSON range.
